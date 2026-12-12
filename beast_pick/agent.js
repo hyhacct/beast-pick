@@ -10,10 +10,15 @@ let config = {radius: 8, corpses: true, items: true, containers: true, item_type
 let stats = {status: 'waiting', corpses: 0, items: 0, containers: 0, opened: 0, scans: 0, nearbyCorpses: 0, nearbyContainers: 0,
     nearbyItems: 0, filtered: 0, unknown: 0, objects: 0, attempts: 0, blocked: 0, scanMs: 0, error: null};
 const listeners = [], retries = new Map(), pending = new Map(), nativeCache = new Map();
-const typeCache = new Map(), itemCache = new Map(), containerLayouts = new Set(), lootedBodies = new Set(), knownBodies = new Set();
-// Keep all native loot calls on the simulation thread, but drain a current
-// target in one callback.  A separate worker would race the game's vectors.
-const bodyBatchLimit = 16;
+const typeCache = new Map(), itemCache = new Map(), containerLayouts = new Set(), lootedBodies = new Set();
+// Only retain value signatures between scans, never actionable object references.
+let previousTargets = new Map(), playerKey = null, resumeAt = 0, sceneEpoch = 0;
+function resetTracking() {
+    sceneEpoch++;
+    previousTargets.clear();
+    pending.clear();
+    playerKey = null;
+}
 const capacity = 65536;
 const vector = Memory.alloc(16), storage = Memory.alloc(capacity * 8);
 const center = Memory.alloc(12), context = Memory.alloc(128), pidOut = Memory.alloc(4);
@@ -56,7 +61,8 @@ function pause(reason) {
     stats.status = reason;
     stats.nearbyCorpses = stats.nearbyItems = stats.nearbyContainers = 0;
     stats.filtered = stats.unknown = 0;
-    pending.clear();
+    resetTracking();
+    resumeAt = Date.now() + 1200;
     publish();
 }
 function foregroundGame() {
@@ -106,11 +112,17 @@ function retry(key, now) {
     // A failed can-interact check is usually a transient simulation-frame
     // condition.  The old 2/4/8/16/30 second backoff made a nearby corpse look
     // permanently missed after it became interactable.
-    retries.set(key, {failures, next: now + Math.min(5000, 250 * 2 ** Math.min(failures - 1, 4)), seen: now});
+    const next = now + Math.min(5000, 250 * 2 ** Math.min(failures - 1, 4));
+    // A confirmation timeout must not shorten a pickup's existing cooldown.
+    retries.set(key, {failures, next: Math.max(old?.next ?? 0, next), seen: now});
 }
 function targetSnapshot(full) {
     return {state: full.add(profile.body_state_offset).readS32(),
         counts: profile.body_items_offsets.map(o => size(full.add(o)))};
+}
+function readyForLoot(snapshot) {
+    const [items, records] = snapshot.counts;
+    return snapshot.state === 1 && items > 0 && items <= 256 && items === records;
 }
 function category(desc) {
     try {
@@ -255,7 +267,7 @@ function openContainer(target, player, now) {
 }
 function corpse(target, player, now) {
     const full = target.control.sub(16), before = targetSnapshot(full);
-    if (before.state !== 1 || !before.counts.some(n => n > 0) || !allowed(full)) return;
+    if (!readyForLoot(before) || !allowed(full)) return;
     const ordinary = target.isContainer;
     if (ordinary) {
         if (!ordinaryEligible(full)) return;
@@ -271,31 +283,25 @@ function corpse(target, player, now) {
         throw Error('Loot interface does not match the supported build');
     native(init, 'void', ['pointer'])(full);
     const takeOne = native(gameDll.base.add(profile.body_take_one_rva), 'bool', ['pointer', 'uint', 'pointer', 'bool']);
-    let drained = 0, blocked = false;
-    // Re-read the selection after every successful call.  The game compacts
-    // the vector immediately, so retaining an index across calls can skip an
-    // item or address the wrong entry.
-    for (; drained < bodyBatchLimit; drained++) {
-        const current = targetSnapshot(full);
-        const selection = bodySelection(full);
-        if (!selection.selected.length) break;
-        const index = selection.selected[selection.selected.length - 1];
-        const item = selection.identities[index];
-        stats.attempts++;
-        const ok = takeOne(full, index, player, 0);
-        const after = targetSnapshot(full);
-        const changed = ok && after.counts.some((n, i) => n < current.counts[i]);
-        if (!changed) { blocked = true; break; }
-        if (!lootedBodies.has(target.key)) { stats[ordinary ? 'containers' : 'corpses']++; lootedBodies.add(target.key); }
-        send({event: 'loot', kind: ordinary ? 'container' : 'corpse', distance: target.distance, ...item,
-            group: LootPolicy.group(item.category, profile.item_categories), before: current, after});
+    // Initialization may change the two parallel vectors. Never reuse a scan
+    // index, or touch the next entry/target after handing control to the game.
+    const current = targetSnapshot(full);
+    if (!readyForLoot(current) || !allowed(full)) return;
+    const selection = bodySelection(full);
+    if (selection.count !== current.counts[0] || !selection.selected.length) return;
+    const index = selection.selected[selection.selected.length - 1];
+    const item = selection.identities[index];
+    stats.attempts++;
+    const ok = takeOne(full, index, player, 0);
+    if (!ok) { stats.blocked++; retry(target.key, now); return; }
+    const after = targetSnapshot(full);
+    if (after.counts[0] >= current.counts[0] || after.counts[0] !== after.counts[1]) {
+        stats.blocked++; retry(target.key, now); return;
     }
-    if (drained) {
-        retries.set(target.key, {failures: 0, next: now + 250, seen: now});
-    } else if (blocked) {
-        stats.blocked++;
-        retry(target.key, now);
-    }
+    if (!lootedBodies.has(target.key)) { stats[ordinary ? 'containers' : 'corpses']++; lootedBodies.add(target.key); }
+    send({event: 'loot', kind: ordinary ? 'container' : 'corpse', distance: target.distance, ...item,
+        group: LootPolicy.group(item.category, profile.item_categories), before: current, after});
+    retries.set(target.key, {failures: 0, next: now + 250, seen: now});
 }
 function pickup(target, player, now) {
     const full = target.control.sub(16);
@@ -331,6 +337,13 @@ function tick(game) {
     if (entity.isNull()) { pause('waiting_player'); return; }
     const control = getControl(entity);
     if (control.isNull() || type(control) !== '.?AVPlayerDI_PH@@') { pause('waiting_player'); return; }
+    const localKey = entity + ':' + control;
+    if (playerKey !== null && playerKey !== localKey) {
+        pause('waiting_player'); retries.clear(); lootedBodies.clear(); itemCache.clear(); return;
+    }
+    playerKey = localKey;
+    if (now < resumeAt) { stats.status = 'waiting_level'; publish(); return; }
+    const epoch = sceneEpoch;
     const player = control.sub(16);
     const position = xyz(vf(game, profile.player_transform_slot, 'pointer', ['pointer'])(game));
     if (!position.every(Number.isFinite)) throw Error('Invalid player position');
@@ -340,6 +353,7 @@ function tick(game) {
     const n = size(vector), objects = data(vector), candidates = [], present = new Set();
     stats.nearbyCorpses = stats.nearbyItems = stats.nearbyContainers = stats.filtered = stats.unknown = 0;
     stats.objects = n;
+    const observed = new Map();
     for (let i = 0; i < n; i++) {
         const p = objects.add(i * 8).readPointer(), name = type(p);
         const isBody = name === '.?AVBodyContainer@@';
@@ -350,11 +364,10 @@ function tick(game) {
         const pos = xyz(worldTransform(p));
         const distance = Math.hypot(...pos.map((v, j) => v - position[j]));
         const key = identity(p, pos);
-        const freshBody = isBody && !knownBodies.has(key);
-        if (isBody) knownBodies.add(key);
+        const freshBody = isBody && !lootedBodies.has(key);
         present.add(key);
         if (!Number.isFinite(distance) || distance > config.radius || !allowed(p.sub(16))) continue;
-        let wantOpen = false;
+        let wantOpen = false, signature = name;
         if (isContainer) {
             const full = p.sub(16);
             const state = full.add(profile.body_state_offset).readS32();
@@ -362,13 +375,15 @@ function tick(game) {
                 if (!config.open_containers || !config.containers || now - lastOpen < 1000) continue;
                 if (!LootPolicy.canOpenContainer(name, state, containerInfo(full, isComplex), config)) continue;
                 wantOpen = true;
+                signature += ':closed';
             } else {
-                if (isComplex || !ordinaryEligible(full) || !targetSnapshot(full).counts.some(x => x > 0)) continue;
+                if (isComplex || !ordinaryEligible(full) || !readyForLoot(targetSnapshot(full))) continue;
             }
             stats.nearbyContainers++;
             if (!config.containers) continue;
             if (!wantOpen) {
                 const selection = bodySelection(full);
+                signature += ':' + selection.count;
                 if (!selection.selected.length) {
                     stats.filtered++;
                     if (selection.identities.some(v => v.category === null || !v.id)) stats.unknown++;
@@ -377,7 +392,8 @@ function tick(game) {
             }
         } else if (isBody) {
             const state = targetSnapshot(p.sub(16));
-            if (state.state !== 1 || !state.counts.some(x => x > 0)) continue;
+            if (!readyForLoot(state)) continue;
+            signature += ':' + state.counts[0];
             stats.nearbyCorpses++;
             if (!config.corpses) continue;
             const selection = bodySelection(p.sub(16));
@@ -391,14 +407,21 @@ function tick(game) {
             if (!config.items) continue;
             const item = itemIdentity(p.sub(16).add(isItem && name === '.?AVDroppedItem@@'
                 ? profile.dropped_description_offset : profile.item_description_offset));
+            signature += ':' + (item.id ?? item.category);
             if (!accepts(item)) { stats.filtered++; if (item.category === null || !item.id) stats.unknown++; continue; }
         }
+        observed.set(key, signature);
+        if (previousTargets.get(key) !== signature) continue;
         const old = retries.get(key);
         if (old) old.seen = now;
         if (pending.has(key) || (old && now < old.next)) continue;
         candidates.push({control: p, position: pos, distance, key, type: name, isBody, isContainer, isComplex, wantOpen, freshBody});
     }
-    for (const key of knownBodies) if (!present.has(key)) knownBodies.delete(key);
+    if (epoch !== sceneEpoch) { pause('waiting_level'); return; }
+    previousTargets = observed;
+    // Confirmation (including timeout) owns this scan; don't start a second
+    // interaction while the engine is resolving the previous one.
+    const confirming = pending.size > 0;
     for (const [key, entry] of pending) {
         if (!present.has(key)) {
             // Moving away cannot turn an unconfirmed attempt into a success.
@@ -413,13 +436,14 @@ function tick(game) {
             pending.delete(key); stats.blocked++; retry(key, now);
         }
     }
-    // Newly created corpses are usually the target the player is waiting for.
-    // Keep nearest-first ordering within the fresh/old groups.
+    // Prefer untouched corpses, then nearest targets.
     candidates.sort((a, b) => Number(b.freshBody) - Number(a.freshBody) || a.distance - b.distance);
-    // Bound work per simulation update; refresh the entire query on the next tick.
-    for (const target of candidates.slice(0, 3)) {
-        if (!enabled || Date.now() > leaseUntil) break;
-        if (target.wantOpen) { openContainer(target, player, now); break; }
+    // One action per fresh scan. A mutation can invalidate every other candidate.
+    const target = candidates[0];
+    if (!confirming && target && enabled && Date.now() <= leaseUntil && type(target.control) === target.type) {
+        const kind = target.wantOpen ? 'open' : target.isBody ? 'corpse' : target.isContainer ? 'container' : 'item';
+        send({event: 'loot_attempt', kind, scan: stats.scans + 1, distance: target.distance, radius: config.radius});
+        if (target.wantOpen) openContainer(target, player, now);
         else if (target.isBody || target.isContainer) corpse(target, player, now);
         else pickup(target, player, now);
     }
@@ -600,7 +624,7 @@ rpc.exports = {
         listeners.push(Interceptor.attach(exp('?GetTimeWeatherSystem@ILevel@@QEBAPEAVCSystem@TimeWeather@@XZ'), {
             onEnter(a) {
                 const now = Date.now();
-                if (!level || !level.equals(a[0])) { level = a[0]; levelStable = now; pending.clear(); retries.clear(); lootedBodies.clear(); knownBodies.clear(); itemCache.clear(); }
+                if (!level || !level.equals(a[0])) { level = a[0]; levelStable = now; resetTracking(); retries.clear(); lootedBodies.clear(); itemCache.clear(); }
                 levelSeen = now;
             }
         }));
@@ -649,7 +673,7 @@ rpc.exports = {
         retries.clear();
         enabled = !!c.enabled; leaseUntil = Date.now() + 5000;
         rapidMelee.configure(!!c.rapid_melee, meleeSpeed);
-        pending.clear(); knownBodies.clear(); stats.error = null; stats.status = enabled ? 'waiting' : 'disabled';
+        resetTracking(); stats.error = null; stats.status = enabled ? 'waiting' : 'disabled';
         publish(true); return {...stats, enabled, melee: rapidMelee.snapshot()};
     },
     heartbeat() { leaseUntil = Date.now() + 5000; return {...stats, enabled, pending: pending.size, melee: rapidMelee?.snapshot()}; },
@@ -666,6 +690,6 @@ rpc.exports = {
         queueDiy('generate', () => generateDiy(plan));
         return true;
     },
-    stop() { enabled = false; rapidMelee?.stop(); pending.clear(); stats.status = 'disabled'; publish(true); return true; },
+    stop() { enabled = false; rapidMelee?.stop(); resetTracking(); stats.status = 'disabled'; publish(true); return true; },
     shutdown() { enabled = false; rapidMelee?.shutdown(); pending.clear(); if (diyTimer) { clearTimeout(diyTimer); diyTimer = null; } diyRequest = null; listeners.splice(0).forEach(h => h.detach()); return true; }
 };

@@ -869,6 +869,10 @@ class Window(QMainWindow):
                 if event.get("error"):
                     self.add_log(event["error"])
             self.refresh_controls()
+        elif kind == "loot_attempt":
+            # File only: an attempt is not a confirmed pickup.
+            logging.info("尝试 | 扫描 %s | %s | %.1f 米 | 半径 %.1f 米",
+                         event["scan"], event["kind"], event["distance"], event["radius"])
         elif kind == "loot":
             if event["kind"] == "container_open":
                 text = "锁箱柜" if event.get("locked") else "普通箱柜"
@@ -887,7 +891,11 @@ class Window(QMainWindow):
             )
             self.add_log(text, action=label, distance=event.get("distance", 0))
         elif kind == "detached":
-            self.set_disconnected("游戏连接已断开：" + event.get("reason", ""))
+            reason = event.get("reason", "")
+            if reason == "process-terminated":
+                self.set_disconnected("游戏进程已退出，自动搜刮已停止（process-terminated）")
+            else:
+                self.set_disconnected("游戏连接已断开：" + reason)
         elif kind == "diy":
             self.finish_diy(event)
         elif kind == "container_wait":

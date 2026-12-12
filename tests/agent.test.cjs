@@ -64,7 +64,7 @@ test('co-op does not scan while the level is loading', () => {
     assert.equal(result.calls.length, 0);
 });
 
-test('drains a corpse in one simulation callback while refreshing compacted indices', () => {
+test('takes one entry per scan, refreshing compacted indices and rejecting mismatched vectors', () => {
     const calls = [], events = [], state = {counts: [3, 3]};
     const pointer = {
         isNull: () => false,
@@ -102,15 +102,100 @@ test('drains a corpse in one simulation callback while refreshing compacted indi
         globalThis.LootPolicy = {group: () => 'other'};
         native = (address, result, args) => args.length === 1
             ? () => {}
-            : () => { calls.push('take-one'); state.counts[0]--; state.counts[1]--; return true; };
+            : (full, index) => { calls.push(index); state.counts[0]--; state.counts[1]--; return true; };
         const target = {control: scenario.pointer, key: 'body-1', distance: 1};
         corpse(target, scenario.pointer, 1000);
+        scenario.first = calls.slice();
+        state.counts[1]--;
+        corpse(target, scenario.pointer, 1500);
+        scenario.mismatch = calls.slice();
+        state.counts[1]++;
+        corpse(target, scenario.pointer, 2000);
+        corpse(target, scenario.pointer, 2500);
         scenario.result = {calls: calls.length, events: events.length, counts: state.counts.slice(), attempts: stats.attempts};
     `, sandbox);
+    assert.deepEqual(scenario.first, [2]);
+    assert.deepEqual(scenario.mismatch, [2]);
+    assert.deepEqual(calls, [2, 1, 0]);
     assert.equal(scenario.result.calls, 3);
     assert.equal(scenario.result.events, 3);
     assert.deepEqual(Array.from(scenario.result.counts), [0, 0]);
     assert.equal(scenario.result.attempts, 3);
+});
+
+// Run the actual scan/confirmation loop against a deterministic world.
+function world() {
+    const calls = [], events = [];
+    const pointer = {isNull: () => false, add() { return this; }, sub() { return this; },
+        writePointer() {}, writeU32() {}, writeFloat() {}};
+    const scene = {now: 5000, ids: [2, 3, 4], calls, events, pointer};
+    const sandbox = vm.createContext({scene, Memory: {alloc: () => pointer},
+        rpc: {}, ptr: () => pointer, send: event => events.push(event), Date: {now: () => scene.now}});
+    vm.runInContext(source + `
+        profile = {local_entity_slot: 153, player_transform_slot: 151};
+        enabled = true; leaseUntil = 60000;
+        level = scene.pointer; levelStable = 0;
+        foregroundGame = () => true; loading = () => !!scene.loading; frozen = () => false;
+        const local = {...scene.pointer};
+        type = p => p === level ? '.?AVLevelDI@@' : p === local ? '.?AVPlayerDI_PH@@' : '.?AVDroppedItem@@';
+        getControl = () => local;
+        vf = () => () => scene.pointer;
+        worldTransform = p => p;
+        xyz = p => [p.id || 0, 0, 0];
+        query = () => true; size = () => scene.ids.length;
+        data = () => ({add: i => ({readPointer: () => ({...scene.pointer, id: scene.ids[i / 8]})})});
+        identity = p => String(p.id);
+        allowed = accepts = () => true;
+        itemIdentity = () => ({id: 'test-item'});
+        pickup = (target, player, now) => {
+            scene.calls.push(target.key);
+            pending.set(target.key, {at: now, position: target.position});
+            retries.set(target.key, {failures: 0, next: now + 3000, seen: now});
+        };
+        scene.step = (delay = 350) => {
+            scene.now += delay; levelSeen = scene.now;
+            tick(scene.pointer);
+        };
+    `, sandbox);
+    return scene;
+}
+
+test('requires two observations and gives pending pickup and confirmation exclusive scans', () => {
+    const w = world();
+    w.step();
+    assert.deepEqual(w.calls, []);
+    w.step();
+    assert.deepEqual(w.calls, ['2']);
+    w.step();
+    assert.deepEqual(w.calls, ['2']);
+    w.ids.shift();
+    w.step();
+    assert.deepEqual(w.calls, ['2']);
+    assert.equal(w.events.filter(e => e.event === 'loot').length, 1);
+    w.step();
+    assert.deepEqual(w.calls, ['2', '3']);
+    assert.equal(w.events.filter(e => e.event === 'loot_attempt').length, 2);
+});
+
+test('a timeout does not trigger another action in the same scan', () => {
+    const w = world();
+    w.step(); w.step(); w.step(2100);
+    assert.deepEqual(w.calls, ['2']);
+    assert.equal(w.events.filter(e => e.event === 'loot').length, 0);
+    w.step();
+    assert.deepEqual(w.calls, ['2', '3']);
+});
+
+test('loading invalidates pending loot and requires recovery plus fresh observations', () => {
+    const w = world();
+    w.step(); w.step();
+    w.loading = true; w.step();
+    w.ids.shift(); w.loading = false;
+    w.step(900); w.step(350);
+    assert.deepEqual(w.calls, ['2']);
+    assert.equal(w.events.filter(e => e.event === 'loot').length, 0);
+    w.step();
+    assert.deepEqual(w.calls, ['2', '3']);
 });
 
 test('transient loot failures retry without multi-second stalls', () => {
