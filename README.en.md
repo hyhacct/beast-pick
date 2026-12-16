@@ -19,7 +19,7 @@
 
 **Beast Pick (BP)** is an automatic loot and pickup tool for supported Windows builds of **Dying Light 2** and **Dying Light: The Beast**. It finds loaded objects near the local player and can loot corpses, ordinary containers and loose items. The UI and resolved item names are currently in Chinese.
 
-> **Status:** Local samples of corpse, ordinary-container and loose-item pickup have been tested in both games. An exact Dying Light 2 weapon exclusion was also tested. Automatic cabinet opening is off by default; the separate lock option is experimental. The complete Dying Light 2 automatic cabinet flow and special collectible pickup still need live testing. Game crashes have occurred, the cause is not fully established, and long-term and co-op behavior remain unverified.
+> **Status:** Local samples of corpse, ordinary-container and loose-item pickup have been tested in both games. An exact Dying Light 2 weapon exclusion was also tested. The current `1.31.0.0na` profile has been adapted but not live-tested; the historical Dying Light 2 samples below were collected on `1.30.2.0na`. Automatic cabinet opening is off by default; the separate lock option is experimental. The complete Dying Light 2 automatic cabinet flow and special collectible pickup still need live testing. Game crashes have occurred, the cause is not fully established, and long-term and co-op behavior remain unverified.
 
 ## Features
 
@@ -36,9 +36,11 @@ The current UI does not expose the old DIY weapon page or rapid-melee controls. 
 | Game | Supported build | Profile |
 | --- | --- | --- |
 | Dying Light: The Beast | ph-ft patch08, 2026-10-30 / 6550878; Steam BuildID `26402545` | [current.json](beast_pick/profiles/current.json) |
-| Dying Light 2 | locally tested `1.30.2.0na` | [dl2.json](beast_pick/profiles/dl2.json) |
+| Dying Light 2 | adapted `1.31.0.0na` (2026-12-13, Steam BuildID `27228168`); not live-tested | [dl2.json](beast_pick/profiles/dl2.json) |
 
 BP validates the loaded engine and game DLL SHA-256 hashes and image sizes. A matching version label alone is not sufficient; other game builds may need a new profile.
+
+This Dying Light 2 profile was updated from the engine/game DLL SHA-256 hashes and image sizes, vtable slots, constructor field offsets and RTTI field registration data. In-game pickup and cabinet-opening checks have not been run for this build.
 
 ## Quick start
 
@@ -69,7 +71,8 @@ For example, searching for `草叉` in The Beast's list selects the three listed
 
 ## Validation and limitations
 
-- Dying Light 2 samples include corpses, ordinary containers, dropped weapons and an exact exclusion of `技工锤头`: the excluded hammer remained while another item was picked up.
+- The current Dying Light 2 `1.31.0.0na` profile has not been validated in game; connection, corpse / container / loose-item pickup, weapon exclusion and cabinet opening still need live checks.
+- Dying Light 2 `1.30.2.0na` historical samples include corpses, ordinary containers, dropped weapons and an exact exclusion of `技工锤头`: the excluded hammer remained while another item was picked up.
 - One direct probe opened a medium locked cabinet. BP subsequently picked up nearby items, but their attribution to that cabinet was not established. The complete automatic cabinet flow and special collectible pickup remain untested in a live session.
 - The Beast has historical local samples for corpses, ordinary containers, loose items and weapon exclusion. Its individual pitchfork exclusion has an offline policy test, not a new live test.
 - The radius uses straight-line distance and may cross walls or floors; unloaded or inactive objects cannot necessarily be processed. Inventory-full, death / cutscenes, save transitions, co-op ownership and long-term behavior are not fully validated.

@@ -17,9 +17,17 @@ def make_client():
 
 def test_dl2_profile_is_build_specific():
     p = load_profile('dl2')
-    assert p['scheduler_return_rva'] == 0xb16cb2
-    assert p['execute_rva'] == 0x198f8c0
+    assert p['id'] == 'dl2-1.31.0.0na-202612'
+    assert p['scheduler_return_rva'] == 0xb19462
+    assert p['execute_rva'] == 0x19b7720
     assert p['local_entity_slot'] == 154
+    assert p['player_context_offset'] == 8344
+    assert p['body_take_rva'] == 0xf01650
+    assert p['body_take_one_rva'] == 0xf01830
+    assert p['description_category_rva'] == 0x9e2190
+    assert p['identity_getter_rva'] == 0x2f56a0
+    assert p['modules']['engine_x64_rwdi.dll']['size'] == 48062464
+    assert p['modules']['gamedll_ph_x64_rwdi.dll']['size'] == 62713856
     assert all(len(module['sha256']) == 64 for module in p['modules'].values())
 
 

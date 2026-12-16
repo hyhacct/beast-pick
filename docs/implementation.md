@@ -1,6 +1,26 @@
 # beast-pick 实现与验证记录
 
-更新：2026-12-12。使用方法见 [README](../README.md)。
+更新：2026-12-16。使用方法见 [README](../README.md)。
+
+## v0.4.2：《消光 2》1.31.0.0na 适配（2026-12-16）
+
+目标构建为本机 Steam 版《消逝的光芒 2》`1.31.0.0na`（2026-12-13，Steam BuildID `27228168`）。本构建的引擎 / 游戏 DLL 为：
+
+| 模块 | 映像大小 | SHA-256 |
+| --- | ---: | --- |
+| `engine_x64_rwdi.dll` | 48,062,464 | `a76d86c954ecd81fd6907f98f0c9448dbf35af243a62187f1f805c0e1ec4f00d` |
+| `gamedll_ph_x64_rwdi.dll` | 62,713,856 | `28ebc63c4a1969565f5e7342647caf4d87076e3b4bf9619dff2dc67565b2d5ff` |
+
+已更新的入口与偏移：
+
+- `IGame::GetGameTimeDelta` 的引擎模拟线程回调返回点从 `0xB16CB2` 更新为 `0xB19462`。
+- `local_entity_slot` / `player_transform_slot` 仍为 154 / 152；玩家交互上下文从 +0x2090 移至 +0x2098（player + 0x1B0 的上下文指针仍存在）。
+- 各目标类主 vtable 的槽位 203 / 204 仍是按类型区分的 can / execute，槽位 227 仍是 init：`DroppedItem` 为 `0x19302D0` / `0x19B7720`，`ContainerItem` 为 `0xECD9A0` / `0xF10AA0`，`ComplexContainer` 为 `0xECD750` / `0xF106A0`，`Container` 为 `0xECD800` / `0xF10910`，`CollectableObject` 为 `0xECD670` / `0xF10100`。
+- `BodyContainer` / `Container` 的 init 为 `0xF069F0` / `0xF06A40`；在 +0x3D8（984）的 ILootable 接口槽位 4 为 `0xF01650`，逐项入口为 `0xF01830`。构造器仍把 ILootable 接口放在 +0x3D8，把状态放在 +0x388，把两组物品向量放在 +0x4B0 / +0x4C0，步长仍为 0x190。
+- 物品描述仍位于 `ContainerItem` 的 +0x380 和 `DroppedItem` 的 +0x5E0；`ItemDescWithContext` 子对象在描述 +0x30。类别入口更新为 `ItemDescWithContext` vtable 槽位 84 的 `0x9E2190`，身份入口更新为 `ItemDesc` vtable 槽位 81 的 `0x2F56A0`（该函数直接返回对象 +8 的字符串）。
+- `ComplexContainer` 仍是 `m_LockpickDifficulty` 偏移 0x3F0（1008）、`m_ForceNoLoot` 偏移 0x480（1152）；字段注册代码中的偏移与新 profile 一致。
+
+这些值来自新 DLL 的 vtable 槽位、类构造器中的字段 / 虚表写入，以及 RTTI 字段注册代码；没有运行适配后工具的领取、排除或开箱游戏内校验。完整实机回归仍需在存档中补做。
 
 ## v0.4.1：《困兽》搜刮节流（2026-12-12）
 
