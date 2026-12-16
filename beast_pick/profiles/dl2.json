@@ -1,32 +1,32 @@
 {
-  "id": "dl2-1.30.2.0na-202610",
-  "label": "消逝的光芒 2 1.30.2.0na（散落物品测试版）",
-  "scheduler_return_rva": 11627698,
+  "id": "dl2-1.31.0.0na-202612",
+  "label": "消逝的光芒 2 1.31.0.0na（散落物品测试版）",
+  "scheduler_return_rva": 11637858,
   "player_transform_slot": 152,
   "local_entity_slot": 154,
-  "player_context_offset": 8336,
+  "player_context_offset": 8344,
   "can_slot": 203,
   "execute_slot": 204,
-  "can_rva": 26249984,
-  "execute_rva": 26802368,
+  "can_rva": 26411728,
+  "execute_rva": 26965792,
   "modules": {
     "engine_x64_rwdi.dll": {
-      "sha256": "99d10ed51aa0fa7237ab90566d4c3c63d583bee4747f13a3c2ac61088de00ed2",
-      "size": 47550464
+      "sha256": "a76d86c954ecd81fd6907f98f0c9448dbf35af243a62187f1f805c0e1ec4f00d",
+      "size": 48062464
     },
     "gamedll_ph_x64_rwdi.dll": {
-      "sha256": "ff0c1080f0cf9491d40afad185cb18e179e4392b342b93270213661d349f8c5a",
-      "size": 62660608
+      "sha256": "28ebc63c4a1969565f5e7342647caf4d87076e3b4bf9619dff2dc67565b2d5ff",
+      "size": 62713856
     }
   },
   "body_init_slot": 227,
-  "body_init_rva": 15665776,
-  "container_init_rva": 15665856,
-  "container_can_rva": 15432400,
-  "container_execute_rva": 15706048,
+  "body_init_rva": 15755760,
+  "container_init_rva": 15755840,
+  "container_can_rva": 15521792,
+  "container_execute_rva": 15796496,
   "body_iface_offset": 984,
-  "body_take_rva": 15644368,
-  "body_take_one_rva": 15644848,
+  "body_take_rva": 15734352,
+  "body_take_one_rva": 15734832,
   "body_state_offset": 904,
   "body_items_offsets": [
     1200,
@@ -35,17 +35,17 @@
   "body_item_stride": 400,
   "description_context_offset": 48,
   "description_category_slot": 84,
-  "description_category_rva": 10311744,
+  "description_category_rva": 10363280,
   "dropped_description_offset": 1504,
   "container_item_description_offset": 896,
-  "container_item_can_rva": 15432816,
-  "container_item_execute_rva": 15706448,
-  "complex_can_rva": 15432224,
-  "complex_execute_rva": 15705424,
+  "container_item_can_rva": 15522208,
+  "container_item_execute_rva": 15796896,
+  "complex_can_rva": 15521616,
+  "complex_execute_rva": 15795872,
   "complex_lock_offset": 1008,
   "complex_no_loot_offset": 1152,
-  "collectable_can_rva": 15432000,
-  "collectable_execute_rva": 15703984,
+  "collectable_can_rva": 15521392,
+  "collectable_execute_rva": 15794432,
   "identity_getter_slot": 81,
-  "identity_getter_rva": 3092832
+  "identity_getter_rva": 3102368
 }
